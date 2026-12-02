@@ -4,6 +4,7 @@
 // =============================================
 
 import { createClient } from '@supabase/supabase-js';
+import { isStageInWorkflow, normalizeJobType } from './job-workflow';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -39,7 +40,7 @@ export async function autoProgressJob(
     // Get current job stage
     const { data: job, error: fetchError } = await supabase
         .from('jobs')
-        .select('current_stage, job_number')
+        .select('current_stage, job_type, job_number')
         .eq('id', jobId)
         .single();
 
@@ -62,6 +63,12 @@ export async function autoProgressJob(
     // Only progress if the job is in an expected stage
     if (!rule.from.includes(currentStage)) {
         return { progressed: false }; // Not an error — job is in a different stage
+    }
+
+    // Enforce: target stage must be valid for this job type
+    const normalizedType = normalizeJobType(job.job_type);
+    if (normalizedType && !isStageInWorkflow(normalizedType, rule.to)) {
+        return { progressed: false, error: `Stage "${rule.to}" is not valid for ${job.job_type} jobs` };
     }
 
     // Update job stage

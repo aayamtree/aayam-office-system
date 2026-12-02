@@ -13,7 +13,7 @@ import {
 } from '@/types/database';
 import { logActivity } from './logger';
 import { autoProgressJob } from './job-auto-progress';
-import { getProjectTypeCode, FINISHED_STAGES_FILTER } from './job-workflow';
+import { getProjectTypeCode, FINISHED_STAGES_FILTER, isStageInWorkflow, normalizeJobType } from './job-workflow';
 import { upsertAutoCalendarEvent } from './calendar-auto-events';
 import { refuseLegacyWriteAsError } from '@/lib/legacy-ledger';
 import { CLOSED_STATUS_FILTER } from './lead-status';
@@ -589,11 +589,19 @@ export function useJobs(options?: UseSupabaseQueryOptions) {
     // Get current job
     const { data: job } = await supabase
       .from('jobs')
-      .select('current_stage, job_number, revision_count, project_name, client_id, brand_name, product_category, product_id, library_status, clients(name, company)')
+      .select('current_stage, job_type, job_number, revision_count, project_name, client_id, brand_name, product_category, product_id, library_status, clients(name, company)')
       .eq('id', id)
       .single();
 
     // Auto-increment revision_count when moving BACK to designing from approval/later stages
+    // Enforce: stage must be valid for this job's type (allow 'cancelled' for any type)
+    if (newStage !== 'cancelled' && job?.job_type) {
+      const normalizedType = normalizeJobType(job.job_type);
+      if (normalizedType && !isStageInWorkflow(normalizedType, newStage)) {
+        return { error: `Stage "${newStage}" is not valid for ${job.job_type} jobs` };
+      }
+    }
+
     const revisionTriggerStages = ['approval', 'pre_print_qc', 'printing', 'finishing', 'quality_check', 'ready'];
     const shouldIncrementRevision = newStage === 'designing' && job?.current_stage && revisionTriggerStages.includes(job.current_stage);
 
