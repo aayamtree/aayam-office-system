@@ -26,7 +26,7 @@ import ProductCategoryQuickAdd from '@/components/shared/ProductCategoryQuickAdd
 import JobTypeQuickAdd from '@/components/shared/JobTypeQuickAdd';
 import { useConfirm } from '@/components/ConfirmModal';
 import {
-  getNextStage, getAdvanceLabel, getStageName, getStageColor, getStagesForJobType, getWorkflowForJobType, normalizeJobType,
+  getNextStage, getAdvanceLabel, getStageName, getStageColor, getStagesForJobType, normalizeJobType,
   isJobClosed, isAwaitingPayment, isOnActiveBoard, isWorkFinished, finishedAt, RECENTLY_FINISHED_DAYS,
   getPaymentWatchLabel, isMoneySettled, isManuallyClosed, outstandingBalance, isJobOverdue,
 } from '@/lib/job-workflow';
@@ -666,12 +666,9 @@ export default function JobsPage() {
   const confirmApproval = async () => {
     if (!approvingJob) return;
     setApproving(true);
-    // Use first stage from the job's workflow instead of hardcoding 'new'
-    const stages = getWorkflowForJobType(normalizeJobType(approvingJob.job_type));
-    const firstStage = stages?.[0] || 'new';
     const { error } = await supabase
       .from('jobs')
-      .update({ current_stage: firstStage, updated_at: new Date().toISOString() })
+      .update({ current_stage: 'new', updated_at: new Date().toISOString() })
       .eq('id', approvingJob.id);
     setApproving(false);
     setShowApproveDialog(false);

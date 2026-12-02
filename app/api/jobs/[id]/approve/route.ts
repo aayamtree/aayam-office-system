@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
-import { normalizeJobType, getWorkflowForJobType } from '@/lib/job-workflow';
 
 // PATCH /api/jobs/[id]/approve
 // One-click approve: sets current_stage = 'designing'
@@ -31,29 +30,7 @@ export async function PATCH(
   const action = body.action || 'approve'; // 'approve' or 'reject'
   const rejectReason = body.reason || '';
 
-  // Fetch job type to determine correct stage per workflow
-  let newStage: string;
-  if (action === 'approve') {
-    const { data: jobInfo } = await supabase
-      .from('jobs')
-      .select('job_type')
-      .eq('id', id)
-      .single();
-    const normalizedType = normalizeJobType(jobInfo?.job_type);
-    const workflow = getWorkflowForJobType(normalizedType);
-    // First stage in the workflow is the correct "approved" destination
-    newStage = workflow?.[0] || 'designing';
-  } else {
-    // Rejection: send back to first stage of the job's workflow
-    const { data: jobInfo } = await supabase
-      .from('jobs')
-      .select('job_type')
-      .eq('id', id)
-      .single();
-    const normalizedType = normalizeJobType(jobInfo?.job_type);
-    const workflow = getWorkflowForJobType(normalizedType);
-    newStage = workflow?.[0] || 'new';
-  }
+  const newStage = action === 'approve' ? 'designing' : 'new';
 
   // Step 1: Update current_stage only (safe — column always exists)
   // Use maybeSingle() to avoid the "Cannot coerce to single JSON object" error
