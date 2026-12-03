@@ -23,6 +23,7 @@ import UnifiedJobForm from '@/components/jobs/UnifiedJobForm';
 import { ShareToChat } from '@/components/ShareToChat';
 import dynamic from 'next/dynamic';
 import { useOrderReceivables } from '@/components/finance/useOrderReceivables';
+import OrderCashLine from '@/components/finance/OrderCashLine';
 import { ReceivablesStrip, OrderPaymentCell, OrderPaymentHistory, MoneyInModal, PaymentLogModal } from '@/components/finance/OrderPayments';
 
 const BlueInvoiceModal = dynamic(() => import('@/components/finance/BlueInvoiceModal'), { ssr: false });
@@ -871,7 +872,6 @@ export default function OrdersPage() {
       )}
 
       {showLog && <PaymentLogModal rec={rec} onClose={() => setShowLog(false)} />}
-      {moneyIn && <MoneyInModal rec={rec} initialClientId={moneyIn.clientId} onClose={() => setMoneyIn(null)} />}
 
       {showModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
@@ -881,10 +881,20 @@ export default function OrdersPage() {
               editingJob={isEditing ? selectedJob : null}
               onSuccess={() => { setShowModal(false); rec.reload(); }}
               onCancel={() => setShowModal(false)}
+              cashLine={isEditing && selectedJob && rec.allowed ? (
+                <OrderCashLine
+                  o={rec.fifo.byJob.get(selectedJob.id)}
+                  loading={rec.loading}
+                  onMoneyIn={() => setMoneyIn({ clientId: selectedJob.client_id || undefined })}
+                />
+              ) : undefined}
             />
           </div>
         </div>
       )}
+
+      {/* After the Edit Job window so Money In opens on top of it (8.2a). */}
+      {moneyIn && <MoneyInModal rec={rec} initialClientId={moneyIn.clientId} onClose={() => setMoneyIn(null)} />}
 
       {showViewModal && selectedJob && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 backdrop-blur-sm">

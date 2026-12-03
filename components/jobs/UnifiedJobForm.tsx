@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { useClients, useVendors, useDesigners, useProductCategories, useJobs } from '@/lib/hooks';
 import { supabase } from '@/lib/supabase';
@@ -28,6 +28,8 @@ interface UnifiedJobFormProps {
     onSuccess?: () => void;
     onCancel?: () => void;
     showAdminFields?: boolean;
+    /** 8.2a: read-only "received / due" line shown under the Blue / Red boxes (Orders page passes it). */
+    cashLine?: React.ReactNode;
 }
 
 export default function UnifiedJobForm({
@@ -36,6 +38,7 @@ export default function UnifiedJobForm({
     onSuccess,
     onCancel,
     showAdminFields,
+    cashLine,
 }: UnifiedJobFormProps) {
     const { profile } = useAuth();
     const { clients, refetch: refetchClients } = useClients();
@@ -522,7 +525,8 @@ export default function UnifiedJobForm({
                                 <span className="ml-auto text-xs font-normal bg-gray-200 text-gray-600 px-2 py-0.5 rounded">Admin Only</span>
                             </h3>
 
-                            <div className="grid grid-cols-3 gap-3">
+                            {/* Inputs share one bottom edge even when a label wraps; 2 columns on a phone. */}
+                            <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3">
                                 {isPrint && (
                                     <>
                                         <div>
@@ -557,7 +561,7 @@ export default function UnifiedJobForm({
                                     </div>
                                 )}
                                 {isDesign && (
-                                    <div>
+                                    <div className="order-last col-span-2 sm:order-none sm:col-span-1">
                                         <label className="block text-xs font-medium text-gray-600 mb-1">Design Billing (finance tag)</label>
                                         <select
                                             className="w-full px-3 py-2.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-gray-400 outline-none"
@@ -636,6 +640,7 @@ export default function UnifiedJobForm({
                                     <p className="text-xs text-red-800">No invoice raised for this amount yet</p>
                                 </div>
                             </div>
+                            {editingJob && cashLine /* ui-ok: 8.2a hotfix on a file the test copy replaces at go-live (Satish, 3 Dec) */}
                         </div>
                     )}
 
