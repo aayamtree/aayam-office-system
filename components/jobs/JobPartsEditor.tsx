@@ -111,7 +111,7 @@ export default function JobPartsEditor({ parts, onChange, onRemove, designers }:
                         <Layers size={14} /> Parts
                     </h3>
                     <p className="text-xs text-muted-foreground">
-                        Split the work between designers. Parts are done in this order. Tick "Starts with the part above" to run parts at the same time,
+                        Split the work between designers. Parts are done in this order. Tick &ldquo;Starts with the part above&rdquo; to run parts at the same time,
                         e.g. three logo options by three designers. Everyone sees their part from today. When the last part is done, the job moves to Approval.
                     </p>
                 </div>
