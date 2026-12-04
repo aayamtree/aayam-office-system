@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import ClientQuickAddModal from '@/components/shared/ClientQuickAddModal';
 import VendorQuickAddModal from '@/components/shared/VendorQuickAddModal';
+import JobPartsEditor, { loadJobParts, saveJobParts, type JobPartDraft } from '@/components/jobs/JobPartsEditor';
 
 const JOB_TYPES = ['Design Only', 'Print Only', 'Design + Print'];
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
@@ -155,6 +156,19 @@ export default function UnifiedJobForm({
     const isPrint = !isDesignOnly(formData.job_type);
     const isDesign = formData.job_type.toLowerCase() !== 'print only';
 
+    // ── Parts (4 Dec 2026): split the design work between designers (in order, or at the same time) ──
+    const isDesigner = profile?.role === 'designer';
+    const [parts, setParts] = useState<JobPartDraft[]>([]);
+    const [removedPartIds, setRemovedPartIds] = useState<string[]>([]);
+    const [partsError, setPartsError] = useState<string | null>(null);
+    useEffect(() => {
+        if (!editingJob?.id) return;
+        loadJobParts(editingJob.id)
+            .then(p => { setParts(p); setPartsError(null); })
+            .catch(e => setPartsError(e.message || 'Could not read the parts of this job'));
+    }, [editingJob?.id]);
+    const showParts = isAdmin && !isDesigner && isDesign && !isStock;
+
     const printSubtotal = isPrint ? formData.quantity * formData.quote_per_piece : 0;
     const designSubtotal = isDesign ? (formData.design_charge || 0) : 0;
     const rawSubtotal = printSubtotal + designSubtotal - (formData.discount_amount || 0);
@@ -174,6 +188,10 @@ export default function UnifiedJobForm({
         e.preventDefault();
         if (!formData.project_name || !formData.client_id) {
             toast.error(isStock ? 'Project name is required, and choose a client or "No client — common stock"' : 'Project name and client are required');
+            return;
+        }
+        if (showParts && parts.some(p => p.title.trim() && !p.assigned_to)) {
+            toast.error('Every part needs a designer');
             return;
         }
         setSaving(true);
@@ -262,6 +280,12 @@ export default function UnifiedJobForm({
                 const result = await createJob(jobPayload);
                 if (result?.error) throw new Error(result.error);
                 savedJob = result?.data;
+            }
+
+            // Parts: written after the job exists. Unreadable parts are never overwritten.
+            if (showParts && savedJob?.id && !partsError) {
+                const named = parts.filter(p => p.title.trim());
+                await saveJobParts(savedJob.id, named, removedPartIds, profile?.id);
             }
 
             // Record advance payment
@@ -516,6 +540,21 @@ export default function UnifiedJobForm({
                             />
                         </div>
                     </div>
+
+                    {/* ── Parts: one job, several designers, in order or at the same time ── */}
+                    {showParts && (partsError ? (
+                        <p className="rounded-lg border p-4 text-sm text-destructive">Parts could not be read: {partsError}. They are left as they are.</p>
+                    ) : (
+                        <JobPartsEditor
+                            parts={parts}
+                            onChange={setParts}
+                            onRemove={part => {
+                                setParts(prev => prev.filter(x => x.key !== part.key));
+                                if (part.id) setRemovedPartIds(prev => [...prev, part.id as string]);
+                            }}
+                            designers={designers || []}
+                        />
+                    ))}
 
                     {/* ── SECTION 2: Pricing (Admin only) ── */}
                     {isAdmin && (

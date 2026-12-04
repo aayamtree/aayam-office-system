@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { toast } from '@/lib/toast';
+import PartsProgress, { usePartsSummary, type PartSummaryRow } from '@/components/jobs/PartsProgress';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -61,6 +62,7 @@ const isOverdue = (deadline: string | undefined, stage: string) => isJobOverdue(
 const stripEmoji = (label: string) => label.replace(/^[^A-Za-z0-9]+/, '');
 
 interface JobCardProps {
+  parts?: PartSummaryRow[];
   job: Job;
   getPriorityBadge: (priority: string) => string;
   onViewDetail: (job: Job) => void;
@@ -74,7 +76,7 @@ interface JobCardProps {
   onDelete: (id: string) => void;
 }
 
-const JobCard = React.memo(function JobCard({ job, getPriorityBadge, onViewDetail, onEdit, onRepeatOrder, onApproveDesignerProject, onOpenSendToPrinter, onStageChange, onAddPayment, onCloseWithoutPayment, onDelete }: JobCardProps) {
+const JobCard = React.memo(function JobCard({ job, parts, getPriorityBadge, onViewDetail, onEdit, onRepeatOrder, onApproveDesignerProject, onOpenSendToPrinter, onStageChange, onAddPayment, onCloseWithoutPayment, onDelete }: JobCardProps) {
   const overdue = useMemo(() => isOverdue(job.client_deadline, job.current_stage), [job.client_deadline, job.current_stage]);
   const headerBg = useMemo(() => overdue ? 'bg-red-600' : job.priority === 'urgent' ? 'bg-gray-900' : job.priority === 'high' ? 'bg-gray-800' : 'bg-gray-700', [overdue, job.priority]);
   return (
@@ -121,6 +123,7 @@ const JobCard = React.memo(function JobCard({ job, getPriorityBadge, onViewDetai
           );
         })()}
         <h4 className="font-semibold text-gray-900 mb-0.5 line-clamp-2 leading-snug text-sm">{job.project_name}</h4>
+        <PartsProgress parts={parts} jobLabel={job.job_number || undefined} />
         {(job as any).product_category && (
           <div className="flex items-center gap-1 mb-1.5 flex-wrap">
             <ProductBadge category={(job as any).product_category} size="sm" />
@@ -479,6 +482,7 @@ export default function JobsPage() {
     const matchesClient = clientFilter === 'all' || job.client_id === clientFilter;
     return matchesSearch && matchesStage && matchesPriority && matchesClient;
   });
+  const { byJob: partsByJob } = usePartsSummary(filteredJobs.map(j => j.id));
 
   const jobsByStage = stages.reduce((acc, stage) => {
     acc[stage.id] = filteredJobs.filter(job => job.current_stage === stage.id);
@@ -1145,6 +1149,7 @@ export default function JobsPage() {
                         <JobCard
                           key={job.id}
                           job={job}
+                          parts={partsByJob[job.id]}
                           getPriorityBadge={getPriorityBadge}
                           onViewDetail={handleViewDetail}
                           onEdit={handleEdit}
@@ -1206,6 +1211,7 @@ export default function JobsPage() {
                           <div className="flex items-center gap-1.5">
                             <p className="text-sm font-semibold text-gray-900 leading-snug truncate">{job.project_name}</p>
                           </div>
+                          <PartsProgress parts={partsByJob[job.id]} jobLabel={job.job_number || undefined} />
                           <div className="flex items-center gap-1.5 mt-0.5">
                             <Building2 className="w-3 h-3 text-gray-400 flex-shrink-0" />
                             <p className="text-xs text-gray-500 truncate">{(job.client as any)?.company || job.client?.name || 'No client'}</p>

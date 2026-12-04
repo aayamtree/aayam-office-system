@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import Link from 'next/link';
 import LoadError from '@/components/LoadError';
+import MyPartsPanel from '@/components/jobs/MyPartsPanel';
 import { getStageName } from '@/lib/job-workflow';
 import ProductBadge from '@/components/shared/ProductBadge';
 import {
@@ -45,15 +46,6 @@ interface FullJob extends MyJob {
   file_version?: string | null;
   designer?: { full_name?: string } | any | null;
   vendor?: { name?: string; phone?: string } | any | null;
-}
-
-interface MySubtask {
-  id: string;
-  title: string;
-  status: string;
-  due_date: string | null;
-  job_id: string;
-  job?: { id: string; job_number: string; project_name: string } | null;
 }
 
 interface MyLead {
@@ -400,14 +392,14 @@ function InfoRow({ label, value, warn }: { label: string; value: string; warn?: 
 
 function DesignerWork({ userId, onJobClick }: { userId: string; onJobClick: (id: string) => void }) {
   const [jobs, setJobs]         = useState<MyJob[]>([]);
-  const [subtasks, setSubtasks] = useState<MySubtask[]>([]);
+  const [partsCount, setPartsCount] = useState<number | null>(null);
   const [loading, setLoading]   = useState(true);
   const [jobsError, setJobsError] = useState<unknown>(null);
 
   useEffect(() => {
     (async () => {
       try {
-        const [jobsRes, subtasksRes] = await Promise.all([
+        const [jobsRes] = await Promise.all([
           supabase
             .from('jobs')
             .select('id, job_number, project_name, client_deadline, priority, current_stage, job_type, designer_status, client:clients!client_id(name,company)')
@@ -416,11 +408,9 @@ function DesignerWork({ userId, onJobClick }: { userId: string; onJobClick: (id:
             // once the file reaches the client. Leaving it in made finished jobs show as overdue.
             .not('current_stage', 'in', '("delivered","cancelled","completed","file_sent_client")')
             .order('client_deadline', { ascending: true, nullsFirst: false }),
-          fetch('/api/jobs/my-subtasks').then(r => r.ok ? r.json() : { data: [] }).catch(() => ({ data: [] })),
         ]);
         if (jobsRes.error) throw jobsRes.error;
         setJobs((jobsRes.data || []) as any[]);
-        setSubtasks(subtasksRes.data || []);
       } catch (e) {
         // Same reasoning as the leads section: an empty task list is a signal to
         // stop working, and must never be shown because a query failed.
@@ -455,16 +445,11 @@ function DesignerWork({ userId, onJobClick }: { userId: string; onJobClick: (id:
       <div className="grid grid-cols-3 gap-3">
         <StatCard label="Active Jobs" value={jobs.length} icon={<Briefcase size={16} />} color="blue" />
         <StatCard label="Overdue" value={overdue.length} icon={<AlertTriangle size={16} />} color={overdue.length > 0 ? 'red' : 'gray'} />
-        <StatCard label="My Subtasks" value={subtasks.length} icon={<CheckCircle2 size={16} />} color="green" />
+        <StatCard label="My parts" value={partsCount} icon={<CheckCircle2 size={16} />} color="green" />
       </div>
 
-      {subtasks.length > 0 && (
-        <Section title="My Subtasks" icon={<CheckCircle2 size={15} className="text-green-600" />}>
-          {subtasks.map(s => (
-            <SubtaskRow key={s.id} subtask={s} onDone={(id) => setSubtasks(prev => prev.filter(x => x.id !== id))} />
-          ))}
-        </Section>
-      )}
+      {/* My parts: jobs split between designers (4 Dec 2026). Replaces the old subtask list. */}
+      <MyPartsPanel userId={userId} onCount={setPartsCount} />
 
       {overdue.length > 0 && (
         <Section title="Overdue" icon={<AlertTriangle size={15} className="text-red-500" />} urgent>
@@ -490,7 +475,7 @@ function DesignerWork({ userId, onJobClick }: { userId: string; onJobClick: (id:
         </Section>
       )}
 
-      {jobs.length === 0 && subtasks.length === 0 && (
+      {jobs.length === 0 && partsCount === 0 && (
         <div className="text-center py-16 text-gray-400">
           <CheckCircle2 size={40} className="mx-auto mb-3 opacity-30" />
           <p className="font-medium">All clear! No active jobs assigned to you.</p>
@@ -713,7 +698,7 @@ function DispatchWork({ onJobClick }: { onJobClick: (id: string) => void }) {
 
 // ─── Shared sub-components ────────────────────────────────────────────────────
 
-function StatCard({ label, value, icon, color }: { label: string; value: number; icon: React.ReactNode; color: string }) {
+function StatCard({ label, value, icon, color }: { label: string; value: number | null; icon: React.ReactNode; color: string }) {
   const colors: Record<string, string> = {
     blue:  'bg-blue-50 text-blue-700 border-blue-100',
     red:   'bg-red-50 text-red-700 border-red-100',
@@ -724,7 +709,7 @@ function StatCard({ label, value, icon, color }: { label: string; value: number;
   return (
     <div className={`rounded-xl border p-4 ${colors[color] || colors.gray}`}>
       <div className="flex items-center gap-2 mb-1 opacity-70">{icon}<span className="text-xs font-medium">{label}</span></div>
-      <p className="text-2xl font-bold tabular-nums">{value}</p>
+      <p className="text-2xl font-bold tabular-nums">{value ?? '—'}</p>
     </div>
   );
 }
@@ -788,33 +773,6 @@ function LeadRow({ lead }: { lead: MyLead }) {
   );
 }
 
-function SubtaskRow({ subtask, onDone }: { subtask: MySubtask; onDone: (id: string) => void }) {
-  const handleDone = async () => {
-    await fetch(`/api/jobs/subtasks/${subtask.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'done' }),
-    });
-    onDone(subtask.id);
-  };
-
-  return (
-    <div className="flex items-center gap-3 px-3 py-2.5 rounded-lg border bg-white border-gray-200 hover:border-gray-300">
-      <button onClick={handleDone} className="w-4 h-4 rounded border border-gray-300 hover:border-green-500 hover:bg-green-50 transition-colors shrink-0" title="Mark done" />
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-gray-800 truncate">{subtask.title}</p>
-        {subtask.job && (
-          <p className="text-[10px] text-gray-400 truncate">{subtask.job.job_number} · {subtask.job.project_name}</p>
-        )}
-      </div>
-      {subtask.due_date && (
-        <span className="text-[11px] text-gray-400 shrink-0">
-          {new Date(subtask.due_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-        </span>
-      )}
-    </div>
-  );
-}
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 

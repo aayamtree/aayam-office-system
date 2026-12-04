@@ -7,6 +7,8 @@ import { Calendar, Clock, User, AlertCircle, Search, Palette, Users, ChevronDown
 import Link from 'next/link';
 import { DesignerStatusBadge } from '@/components/shared/DesignerStatusPills';
 import DesignBillingBadge from '@/components/jobs/DesignBillingBadge';
+import MyPartsPanel from '@/components/jobs/MyPartsPanel';
+import PartsProgress, { usePartsSummary } from '@/components/jobs/PartsProgress';
 import { normalizeJobType, type WorkflowJobType } from '@/lib/job-workflow';
 
 // ─── Stage color config matching app theme ────────────────────────────────────
@@ -101,6 +103,7 @@ export default function UnifiedQueue() {
         (task.client || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
         (task.designer || '').toLowerCase().includes(searchQuery.toLowerCase())
     );
+    const { byJob: partsByJob } = usePartsSummary(filteredTasks.map(t => t.id));
 
     const toggleGroup = (key: string) => {
         setCollapsedGroups(prev => {
@@ -152,6 +155,9 @@ export default function UnifiedQueue() {
                     </button>
                 </div>
             </div>
+
+            {/* My parts: jobs split between designers, Active now and Coming up */}
+            {!showAll && profile?.id && <MyPartsPanel userId={profile.id} />}
 
             {/* Search */}
             <div className="relative">
@@ -252,6 +258,7 @@ export default function UnifiedQueue() {
                                                             <p className="text-[10px] text-muted-foreground truncate leading-tight">{task.client}</p>
                                                             <h3 className="text-sm font-semibold text-foreground line-clamp-2 leading-snug mt-0.5">{task.title}</h3>
                                                         </div>
+                                                        <PartsProgress parts={partsByJob[task.id]} jobLabel={`#${task.jobNumber}`} />
                                                         <div className="flex items-center gap-1.5 flex-wrap">
                                                             <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-muted border border-border text-muted-foreground">
                                                                 <User size={9} /> {task.designer}
