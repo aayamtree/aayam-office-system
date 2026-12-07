@@ -1,19 +1,27 @@
 'use client';
 
+// CMYK · Accounts (rebuilt 25 Nov 2026 to the design guide). 7 Dec 2026: money paid out now comes from expense PAYMENTS, so an expense
+// paid later only leaves an account on the day it is paid. Old page: backups/CMYK_VENDORS_before_2026-12-07.
+
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Wallet, Banknote, Smartphone, Building2, Plus, Pencil, Trash2, Loader2, X } from 'lucide-react';
-import { useCMYKAccounts, usePOSSales, useCMYKClientPayments, useCMYKExpenses, useCMYKTransfers } from '@/lib/hooks';
+import { Plus } from 'lucide-react';
+import { useCMYKAccounts, usePOSSales, useCMYKClientPayments, useCMYKExpenses, useCMYKExpensePayments, useCMYKTransfers } from '@/lib/hooks';
 import { useConfirm } from '@/components/ConfirmModal';
 import { toast } from '@/lib/toast';
+import { PageHeader, StatTile, StatusBadge, RowActions, LoadingState, EmptyState, Money, formatInr } from '@/components/blocks';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native-select';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
 
-const fmt = (n: number) => '₹' + (n || 0).toLocaleString('en-IN');
-
-const TYPE_META: Record<string, { label: string; icon: any }> = {
-  cash: { label: 'Cash', icon: Banknote },
-  upi: { label: 'UPI', icon: Smartphone },
-  bank: { label: 'Bank', icon: Building2 },
-};
+const fmt = (n: number) => formatInr(n || 0);
+const TYPE_NAME: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank: 'Bank' };
+const th = 'px-3 py-2 text-left text-xs font-medium text-muted-foreground';
+const thr = `${th} text-right`;
+const td = 'px-3 py-2 text-right tabular-nums';
+const label = 'mb-1 block text-xs font-medium text-muted-foreground';
 
 type FormState = { id: string; name: string; type: 'cash' | 'upi' | 'bank'; opening_balance: string; is_active: boolean };
 const EMPTY: FormState = { id: '', name: '', type: 'cash', opening_balance: '0', is_active: true };
@@ -22,9 +30,10 @@ export default function CMYKAccountsPage() {
   const { cmykAccounts, loading, createAccount, updateAccount, deleteAccount } = useCMYKAccounts();
   const { sales } = usePOSSales();
   const { payments } = useCMYKClientPayments();
-  const { expenses } = useCMYKExpenses();
+  const { expenses, loading: expLoading } = useCMYKExpenses();
+  const { payments: expPayments, loading: payLoading } = useCMYKExpensePayments();
   const { transfers } = useCMYKTransfers();
-  const confirm = useConfirm();
+  const askConfirm = useConfirm();
 
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY);
@@ -42,15 +51,23 @@ export default function CMYKAccountsPage() {
     return map;
   }, [sales, payments]);
 
-  // Money paid OUT of each account. Untagged expenses are deliberately excluded — they
-  // can't be attributed to an account, so guessing would make the balance wrong.
+  // Money paid OUT of each account = the expense payments made from it. An expense bought on credit
+  // leaves no account until it is paid, and an expense with no account is deliberately excluded
+  // (it can't be attributed, so guessing would make the balance wrong).
   const paidByAccount = useMemo(() => {
     const map: Record<string, number> = {};
-    (expenses || []).forEach((e: any) => {
-      if (e.cmyk_account_id) map[e.cmyk_account_id] = (map[e.cmyk_account_id] || 0) + (Number(e.amount) || 0);
+    (expPayments || []).forEach((p: any) => {
+      if (p.cmyk_account_id) map[p.cmyk_account_id] = (map[p.cmyk_account_id] || 0) + (Number(p.amount) || 0);
     });
     return map;
-  }, [expenses]);
+  }, [expPayments]);
+
+  // What has been paid against each expense, so we can tell "no account" from "not paid yet".
+  const paidByExpense = useMemo(() => {
+    const map: Record<string, number> = {};
+    (expPayments || []).forEach((p: any) => { map[p.expense_id] = (map[p.expense_id] || 0) + (Number(p.amount) || 0); });
+    return map;
+  }, [expPayments]);
 
   // Money moved between CMYK accounts (e.g. petty cash top-ups): + into the account, − out of it.
   const movedByAccount = useMemo(() => {
@@ -63,9 +80,22 @@ export default function CMYKAccountsPage() {
     return map;
   }, [transfers]);
 
+  // Paid-now expenses that never named an account.
   const untaggedExpenses = useMemo(
-    () => (expenses || []).reduce((sum: number, e: any) => sum + (e.cmyk_account_id ? 0 : (Number(e.amount) || 0)), 0),
-    [expenses]
+    () => (expenses || []).reduce(
+      (sum: number, e: any) => sum + (e.is_credit ? 0 : Math.max(0, (Number(e.amount) || 0) - (paidByExpense[e.id] || 0))),
+      0
+    ),
+    [expenses, paidByExpense]
+  );
+
+  // Bought on credit and not yet paid. Not in any balance until it is paid.
+  const dueToVendors = useMemo(
+    () => (expenses || []).reduce(
+      (sum: number, e: any) => sum + (e.is_credit ? Math.max(0, (Number(e.amount) || 0) - (paidByExpense[e.id] || 0)) : 0),
+      0
+    ),
+    [expenses, paidByExpense]
   );
 
   // Billed but not yet collected — the figure that used to silently disappear.
@@ -78,6 +108,8 @@ export default function CMYKAccountsPage() {
   );
 
   const accounts = (cmykAccounts || []) as any[];
+  // A balance is only trustworthy once the payments have loaded too; until then show a dash, never a calm figure.
+  const busy = loading || payLoading || expLoading;
   const balanceOf = (a: any) =>
     (Number(a.opening_balance) || 0) + (receivedByAccount[a.id] || 0) - (paidByAccount[a.id] || 0) + (movedByAccount[a.id] || 0);
   const totalInHand = accounts.reduce((sum, a) => sum + balanceOf(a), 0);
@@ -113,7 +145,7 @@ export default function CMYKAccountsPage() {
       toast.error('This account already has receipts or expenses against it. Deactivate it instead of deleting.');
       return;
     }
-    const { confirmed } = await confirm({
+    const { confirmed } = await askConfirm({
       title: `Delete ${a.name}?`,
       message: 'This removes the account. It cannot be undone.',
       variant: 'danger',
@@ -127,104 +159,69 @@ export default function CMYKAccountsPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3">
-          <Link href="/admin/cmyk-print" className="p-2 hover:bg-gray-100 rounded-md"><ArrowLeft className="w-5 h-5" /></Link>
-          <div>
-            <h1 className="text-lg font-semibold flex items-center gap-2"><Wallet className="w-5 h-5" /> CMYK Accounts</h1>
-            <p className="text-sm text-gray-500">CMYK&apos;s own cash, UPI &amp; bank accounts — separate from company banking</p>
-          </div>
-        </div>
-        <button onClick={openAdd} className="flex items-center gap-2 px-3 py-2 bg-gray-900 text-white rounded-md text-sm font-medium hover:bg-gray-800">
-          <Plus className="w-4 h-4" /> Add Account
-        </button>
+      <PageHeader title="CMYK accounts" subtitle="The counter's own cash, UPI and bank accounts, kept apart from company banking."
+        main={<Button onClick={openAdd}><Plus />Add account</Button>} />
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile label="Money in CMYK accounts" value={busy ? '—' : fmt(totalInHand)} hint="Opening + received − paid out" />
+        <StatTile label="Received" value={busy ? '—' : fmt(totalReceived)} hint="Bills paid at the counter and client payments" />
+        <StatTile label="Paid out" value={busy ? '—' : fmt(totalPaid)} hint="Expenses paid from an account" />
       </div>
 
-      {/* Total */}
-      <div className="bg-white border rounded-md p-4">
-        <div className="flex items-baseline justify-between gap-3 flex-wrap">
-          <div>
-            <p className="text-xs text-gray-500">Money in CMYK accounts (opening + received − paid out; transfers between accounts net to zero)</p>
-            <p className="text-2xl font-bold">{fmt(totalInHand)}</p>
-          </div>
-          <div className="text-xs text-right space-y-0.5">
-            <p className="text-green-700 font-medium">+ {fmt(totalReceived)} received</p>
-            <p className="text-red-600 font-medium">− {fmt(totalPaid)} paid out</p>
-          </div>
+      {!busy && (outstanding > 0 || untaggedExpenses > 0 || dueToVendors > 0) && (
+        <div className="space-y-1.5 rounded-md border p-3 text-sm">
+          {outstanding > 0 && (
+            <p className="flex flex-wrap items-center justify-between gap-2">
+              <span><Money value={outstanding} tone="warning" className="font-medium" /> billed but not yet collected. It is not in the balance above.</span>
+              <Link href="/admin/cmyk-print/sales" className="text-primary hover:underline">See unpaid bills</Link>
+            </p>
+          )}
+          {dueToVendors > 0 && (
+            <p className="flex flex-wrap items-center justify-between gap-2">
+              <span><Money value={dueToVendors} tone="warning" className="font-medium" /> is due to vendors for expenses paid later. It leaves an account on the day you pay it.</span>
+              <Link href="/admin/cmyk-print/expenses" className="text-primary hover:underline">See vendor dues</Link>
+            </p>
+          )}
+          {untaggedExpenses > 0 && (
+            <p className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+              <span><Money value={untaggedExpenses} className="font-medium" /> of expenses have no account, so they are not taken off any balance.</span>
+              <Link href="/admin/cmyk-print/expenses" className="text-primary hover:underline">Tag them</Link>
+            </p>
+          )}
         </div>
+      )}
 
-        {(outstanding > 0 || untaggedExpenses > 0) && (
-          <div className="mt-3 pt-3 border-t space-y-1.5 text-xs">
-            {outstanding > 0 && (
-              <p className="flex items-center justify-between gap-3 text-amber-700">
-                <span>
-                  <strong>{fmt(outstanding)}</strong> billed but not yet collected — not in the balance above.
-                </span>
-                <Link href="/admin/cmyk-print/sales" className="underline whitespace-nowrap shrink-0">See unpaid bills</Link>
-              </p>
-            )}
-            {untaggedExpenses > 0 && (
-              <p className="flex items-center justify-between gap-3 text-gray-500">
-                <span>
-                  <strong>{fmt(untaggedExpenses)}</strong> of expenses aren&apos;t tagged to an account, so they aren&apos;t deducted.
-                </span>
-                <Link href="/admin/cmyk-print/expenses" className="underline whitespace-nowrap shrink-0">Tag them</Link>
-              </p>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* List */}
-      <div className="bg-white border rounded-md overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 border-b">
-              <tr>
-                <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Account</th>
-                <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Type</th>
-                <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Opening</th>
-                <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Received</th>
-                <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Paid out</th>
-                <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Balance</th>
-                <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase">Action</th>
-              </tr>
-            </thead>
+      {busy ? <LoadingState /> : accounts.length === 0 ? (
+        <EmptyState title="No CMYK accounts yet" hint="Add the counter cash box and each UPI number that takes payments." action={<Button variant="outline" onClick={openAdd}>Add account</Button>} />
+      ) : (
+        <div className="overflow-x-auto rounded-md border bg-card">
+          <table className="w-full min-w-[720px] text-sm">
+            <thead className="border-b bg-muted"><tr>
+              <th className={th}>Account</th><th className={th}>Type</th><th className={thr}>Opening</th><th className={thr}>Received</th>
+              <th className={thr}>Paid out</th><th className={thr}>Balance</th><th className={th}></th>
+            </tr></thead>
             <tbody className="divide-y">
-              {loading ? (
-                <tr><td colSpan={7} className="text-center py-8 text-gray-400"><Loader2 className="w-5 h-5 animate-spin inline" /> Loading…</td></tr>
-              ) : accounts.length === 0 ? (
-                <tr><td colSpan={7} className="text-center py-8 text-gray-400">No CMYK accounts yet. Add one to start.</td></tr>
-              ) : accounts.map((a) => {
-                const Icon = (TYPE_META[a.type] || TYPE_META.cash).icon;
-                const received = receivedByAccount[a.id] || 0;
-                const paidOut = paidByAccount[a.id] || 0;
+              {accounts.map(a => /* bounded: a handful of accounts */ {
+                const moved = movedByAccount[a.id] || 0;
                 const balance = balanceOf(a);
                 return (
-                  <tr key={a.id} className={`hover:bg-gray-50 ${a.is_active === false ? 'opacity-50' : ''}`}>
-                    <td className="px-4 py-3 font-medium flex items-center gap-2">
-                      <Icon className="w-4 h-4 text-gray-400" /> {a.name}
-                      {a.is_petty_cash && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700">Petty cash</span>}
-                      {a.is_active === false && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500">Inactive</span>}
+                  <tr key={a.id} className={a.is_active === false ? 'text-muted-foreground' : ''}>
+                    <td className="px-3 py-2 font-medium">
+                      <span className="flex flex-wrap items-center gap-1.5">{a.name}
+                        {a.is_petty_cash && <StatusBadge>Petty cash</StatusBadge>}
+                        {a.is_active === false && <StatusBadge>Inactive</StatusBadge>}
+                      </span>
                     </td>
-                    <td className="px-4 py-3 text-gray-500">{(TYPE_META[a.type] || TYPE_META.cash).label}</td>
-                    <td className="px-4 py-3 text-right text-gray-500">{fmt(Number(a.opening_balance) || 0)}</td>
-                    <td className="px-4 py-3 text-right text-green-700">{fmt(received)}</td>
-                    <td className="px-4 py-3 text-right text-red-600">{paidOut > 0 ? `− ${fmt(paidOut)}` : '—'}</td>
-                    <td className={`px-4 py-3 text-right font-semibold ${balance < 0 ? 'text-red-600' : ''}`}>
-                      {fmt(balance)}
-                      {(movedByAccount[a.id] || 0) !== 0 && (
-                        <span className="block text-[10px] font-normal text-gray-400">
-                          incl. {(movedByAccount[a.id] || 0) > 0 ? '+' : '−'}{fmt(Math.abs(movedByAccount[a.id] || 0))} transfers
-                        </span>
-                      )}
+                    <td className="px-3 py-2 text-muted-foreground">{TYPE_NAME[a.type] || 'Cash'}</td>
+                    <td className={`${td} text-muted-foreground`}>{fmt(Number(a.opening_balance) || 0)}</td>
+                    <td className={td}>{fmt(receivedByAccount[a.id] || 0)}</td>
+                    <td className={td}>{(paidByAccount[a.id] || 0) > 0 ? fmt(paidByAccount[a.id]) : '—'}</td>
+                    <td className={`${td} font-medium`}>
+                      <Money value={balance} tone={balance < 0 ? 'bad' : 'plain'} />
+                      {moved !== 0 && <span className="block text-xs font-normal text-muted-foreground">includes {moved > 0 ? '+' : '−'}{fmt(Math.abs(moved))} moved</span>}
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1">
-                        <button onClick={() => openEdit(a)} title="Edit" className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100"><Pencil className="w-4 h-4" /></button>
-                        <button onClick={() => handleDelete(a)} title="Delete" className="p-1.5 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50"><Trash2 className="w-4 h-4" /></button>
-                      </div>
+                    <td className="px-3 py-2">
+                      <RowActions label={a.name} items={[{ label: 'Edit', onSelect: () => openEdit(a) }, { label: 'Delete', danger: true, onSelect: () => handleDelete(a) }]} />
                     </td>
                   </tr>
                 );
@@ -232,57 +229,32 @@ export default function CMYKAccountsPage() {
             </tbody>
           </table>
         </div>
-      </div>
-
-      {/* Add / Edit modal */}
-      {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setShowForm(false)}>
-          <div className="w-full max-w-md rounded-lg bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b px-5 py-4">
-              <h2 className="text-base font-semibold">{form.id ? 'Edit Account' : 'Add CMYK Account'}</h2>
-              <button onClick={() => setShowForm(false)} className="p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="p-5 space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Account name</label>
-                <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. GPay – Satish, HDFC CMYK, Counter Cash"
-                  className="w-full px-3 py-2 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-400" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Type</label>
-                <div className="flex bg-gray-100 p-1 rounded-md">
-                  {(['cash', 'upi', 'bank'] as const).map(t => {
-                    const M = TYPE_META[t];
-                    return (
-                      <button key={t} type="button" onClick={() => setForm({ ...form, type: t })}
-                        className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${form.type === t ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
-                        <M.icon className="w-4 h-4" /> {M.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Opening balance (₹)</label>
-                <input type="number" value={form.opening_balance} onChange={e => setForm({ ...form, opening_balance: e.target.value })}
-                  className="w-full px-3 py-2 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-400" />
-              </div>
-              {form.id && (
-                <label className="flex items-center gap-2 text-sm text-gray-600">
-                  <input type="checkbox" checked={form.is_active} onChange={e => setForm({ ...form, is_active: e.target.checked })} />
-                  Active (unchecked = hidden from payment pickers)
-                </label>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t px-5 py-3">
-              <button onClick={() => setShowForm(false)} className="px-3 py-1.5 border rounded-md text-sm hover:bg-gray-50">Cancel</button>
-              <button onClick={handleSave} disabled={saving} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-900 text-white rounded-md text-sm font-medium hover:bg-gray-800 disabled:opacity-50">
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} {form.id ? 'Save' : 'Add'}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
+
+      <Dialog open={showForm} onOpenChange={setShowForm}>
+        <DialogContent srTitle={form.id ? 'Edit account' : 'Add account'} className="max-w-md gap-0 p-0 sm:p-0">
+          <div className="border-b px-5 py-3"><h2 className="text-base font-semibold">{form.id ? 'Edit account' : 'Add CMYK account'}</h2></div>
+          <div className="space-y-3 px-5 py-4">
+            <div><label className={label}>Account name</label><Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. GPay Satish, Counter cash" /></div>
+            <div>
+              <label className={label}>Type</label>
+              <NativeSelect value={form.type} onChange={e => setForm({ ...form, type: e.target.value as FormState['type'] })}>
+                <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option>
+              </NativeSelect>
+            </div>
+            <div><label className={label}>Opening balance (₹)</label><Input type="number" value={form.opening_balance} onChange={e => setForm({ ...form, opening_balance: e.target.value })} /></div>
+            {form.id && (
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={form.is_active} onCheckedChange={v => setForm({ ...form, is_active: v === true })} />Active (switched off = hidden from payment lists)
+              </label>
+            )}
+          </div>
+          <div className="flex justify-end gap-2 border-t px-5 py-3">
+            <Button variant="outline" onClick={() => setShowForm(false)}>Cancel</Button>
+            <Button onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : form.id ? 'Save' : 'Add account'}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

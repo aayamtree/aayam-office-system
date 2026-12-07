@@ -1881,19 +1881,27 @@ export function useCMYKExpenses() {
     orderBy: { column: 'expense_date', ascending: false }
   });
 
-  const createExpense = async (expense: Omit<import('@/types/database').CMYKExpense, 'id' | 'created_at' | 'updated_at'>) => {
+  // Saving goes through one database function so an expense and its "paid now" payment are written together or not at all.
+  // A pay-now expense (is_credit false) with an account also gets its payment; a pay-later expense gets none until it is paid.
+  const saveExpense = async (id: string | null, e: CMYKExpenseInput) => {
     if (!isSupabaseConfigured()) return { error: 'Database not configured' };
-    const { data, error } = await supabase.from('cmyk_expenses').insert([expense]).select().single();
+    const { data, error } = await supabase.rpc('fn_cmyk_save_expense', {
+      p_id: id,
+      p_date: e.expense_date,
+      p_category: e.category,
+      p_amount: e.amount,
+      p_description: e.description || null,
+      p_vendor_id: e.vendor_id || null,
+      p_is_credit: !!e.is_credit,
+      p_due_date: e.is_credit ? (e.due_date || null) : null,
+      p_account_id: e.is_credit ? null : (e.cmyk_account_id || null),
+      p_by: e.created_by || null,
+    });
     if (!error) refetch();
-    return { data, error: error?.message };
+    return { data: data as string | undefined, error: error?.message };
   };
-
-  const updateExpense = async (id: string, updates: Partial<import('@/types/database').CMYKExpense>) => {
-    if (!isSupabaseConfigured()) return { error: 'Database not configured' };
-    const { data, error } = await supabase.from('cmyk_expenses').update(updates).eq('id', id).select().single();
-    if (!error) refetch();
-    return { data, error: error?.message };
-  };
+  const createExpense = (expense: CMYKExpenseInput) => saveExpense(null, expense);
+  const updateExpense = (id: string, expense: CMYKExpenseInput) => saveExpense(id, expense);
 
   const deleteExpense = async (id: string) => {
     if (!isSupabaseConfigured()) return { error: 'Database not configured' };
@@ -1903,6 +1911,53 @@ export function useCMYKExpenses() {
   };
 
   return { expenses: data, loading, error, refetch, createExpense, updateExpense, deleteExpense };
+}
+
+export type CMYKExpenseInput = {
+  expense_date: string;
+  category: string;
+  amount: number;
+  description?: string;
+  vendor_id?: string | null;
+  /** true = pay later (vendor credit). The choice is fixed once the expense is saved. */
+  is_credit?: boolean;
+  due_date?: string | null;
+  /** Pay-now only: the CMYK account the money left. Null = not taken off any account. */
+  cmyk_account_id?: string | null;
+  created_by?: string | null;
+};
+
+// =============================================
+// CMYK EXPENSE PAYMENTS HOOK — the money OUT of CMYK accounts for expenses (pay now = one payment, pay later = payments over time)
+// A CMYK account's "paid out" is the sum of these, not the expense amount.
+// =============================================
+export function useCMYKExpensePayments() {
+  const { data, loading, error, refetch } = useSupabaseQuery<import('@/types/database').CMYKExpensePayment>('cmyk_expense_payments', {
+    orderBy: { column: 'payment_date', ascending: false },
+  });
+
+  const payExpense = async (p: { expense_id: string; amount: number; cmyk_account_id: string; payment_date: string; note?: string; created_by?: string | null }) => {
+    if (!isSupabaseConfigured()) return { error: 'Database not configured' };
+    const { error } = await supabase.rpc('fn_cmyk_pay_expense', {
+      p_expense_id: p.expense_id,
+      p_amount: p.amount,
+      p_account_id: p.cmyk_account_id,
+      p_date: p.payment_date,
+      p_note: p.note || null,
+      p_by: p.created_by || null,
+    });
+    if (!error) refetch();
+    return { error: error?.message };
+  };
+
+  const removePayment = async (id: string) => {
+    if (!isSupabaseConfigured()) return { error: 'Database not configured' };
+    const { error } = await supabase.from('cmyk_expense_payments').delete().eq('id', id);
+    if (!error) refetch();
+    return { error: error?.message };
+  };
+
+  return { payments: data || [], loading, error, refetch, payExpense, removePayment };
 }
 
 // =============================================

@@ -926,8 +926,14 @@ export interface CMYKExpense {
   category: string;
   amount: number;
   description?: string;
-  /** Which CMYK account (cash/UPI) the money was paid OUT of. Null = not deducted anywhere. */
+  /** Which CMYK account (cash/UPI) the money was paid OUT of. Null = not deducted anywhere.
+   *  Kept for pay-now expenses only; a CMYK account balance reads cmyk_expense_payments, not this. */
   cmyk_account_id?: string | null;
+  /** The vendor the expense is owed to / paid to (optional). */
+  vendor_id?: string | null;
+  /** true = pay later (vendor credit); the choice is fixed once saved. */
+  is_credit?: boolean;
+  due_date?: string | null;
   job_id?: string;
   pos_sale_id?: string;
   approved_by?: string;
@@ -935,6 +941,18 @@ export interface CMYKExpense {
   created_by?: string;
   created_at: string;
   updated_at: string;
+}
+
+/** Money paid out of a CMYK account against an expense (pay now = one row; pay later = rows over time). */
+export interface CMYKExpensePayment {
+  id: string;
+  expense_id: string;
+  payment_date: string;
+  amount: number;
+  cmyk_account_id: string;
+  note?: string | null;
+  created_by?: string | null;
+  created_at: string;
 }
 
 
