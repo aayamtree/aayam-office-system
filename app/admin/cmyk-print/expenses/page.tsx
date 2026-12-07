@@ -7,7 +7,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
-import { useCMYKExpenses, useCMYKExpensePayments, useCMYKAccounts, useCMYKExpenseCategories, useVendors, useSupabaseQuery } from '@/lib/hooks';
+import { useCMYKExpenses, useCMYKExpensePayments, useCMYKAccounts, useCMYKExpenseCategories, useCMYKVendors } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth-context';
 import { useConfirm } from '@/components/ConfirmModal';
 import { toast } from '@/lib/toast';
@@ -44,8 +44,8 @@ export default function CMYKExpensesPage() {
   const { expenses, loading, createExpense, updateExpense, deleteExpense } = useCMYKExpenses();
   const { payments, loading: payLoading, refetch: refetchPayments, payExpense, removePayment } = useCMYKExpensePayments();
   const { cmykAccounts } = useCMYKAccounts();
-  const { vendors, createVendor } = useVendors();
-  const { data: vendorCats } = useSupabaseQuery<any>('vendor_categories', { orderBy: { column: 'name', ascending: true } });
+  // CMYK's own vendor list (cmyk_vendors). It is never mixed with Aayam's Finance vendors.
+  const { vendors, createVendor } = useCMYKVendors();
   const askConfirm = useConfirm();
   const { categories: dbCategories, createCategory, deleteCategory } = useCMYKExpenseCategories();
 
@@ -72,7 +72,7 @@ export default function CMYKExpensesPage() {
   const dueTouched = useRef(false);
 
   const [showVendor, setShowVendor] = useState(false);
-  const [vendorForm, setVendorForm] = useState({ name: '', phone: '', gstin: '', category: '', payment_terms: '0' });
+  const [vendorForm, setVendorForm] = useState({ name: '', phone: '', gstin: '', payment_terms: '0' });
   const [vendorBusy, setVendorBusy] = useState(false);
   const [addedVendors, setAddedVendors] = useState<any[]>([]);
 
@@ -84,22 +84,17 @@ export default function CMYKExpensesPage() {
   const activeAccounts = useMemo(() => (cmykAccounts || []).filter((a: any) => a.is_active !== false && !a.is_petty_cash), [cmykAccounts]);
   const accountName = (id?: string | null) => (cmykAccounts || []).find((a: any) => a.id === id)?.name || null;
 
-  // Vendors: everyone except the in-house CMYK station, grouped by their own category in the list.
+  // Vendors: CMYK's own list only.
   const allVendors = useMemo(() => {
     const seen = new Set<string>();
     return [...((vendors || []) as any[]), ...addedVendors].filter(v => (seen.has(v.id) ? false : (seen.add(v.id), true)));
   }, [vendors, addedVendors]);
   const pickableVendors = useMemo(
-    () => allVendors.filter(v => v.is_active !== false && !v.is_cmyk_station).sort((a, b) => String(a.name).localeCompare(String(b.name))),
+    () => allVendors.filter(v => v.is_active !== false).sort((a, b) => String(a.name).localeCompare(String(b.name))),
     [allVendors]
   );
   const vendorById = (id?: string | null) => allVendors.find(v => v.id === id);
   const vendorName = (id?: string | null) => vendorById(id)?.name || null;
-  const vendorGroups = useMemo(() => {
-    const g: Record<string, any[]> = {};
-    pickableVendors.forEach(v => { const k = v.category || 'Other'; (g[k] = g[k] || []).push(v); });
-    return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [pickableVendors]);
 
   // What has been paid against each expense. This, not the expense amount, is what leaves an account.
   const paymentsByExpense = useMemo(() => {
@@ -250,7 +245,7 @@ export default function CMYKExpensesPage() {
   };
 
   // ---- New vendor, without leaving the expense ----
-  const openVendor = () => { setVendorForm({ name: '', phone: '', gstin: '', category: '', payment_terms: '0' }); setShowVendor(true); };
+  const openVendor = () => { setVendorForm({ name: '', phone: '', gstin: '', payment_terms: '0' }); setShowVendor(true); };
   const saveVendor = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!vendorForm.name.trim()) { toast.error('Enter the vendor name'); return; }
@@ -258,12 +253,12 @@ export default function CMYKExpensesPage() {
     try {
       const res: any = await createVendor({
         name: vendorForm.name.trim(), phone: vendorForm.phone.trim() || null, gstin: vendorForm.gstin.trim() || null,
-        category: vendorForm.category || null, payment_terms: parseInt(vendorForm.payment_terms) || 0, is_active: true,
+        payment_terms: parseInt(vendorForm.payment_terms) || 0, is_active: true,
       } as any);
-      if (res?.error || !res?.data) { toast.error('Could not add the vendor: ' + (res?.error || 'no answer from the database')); return; }
+      if (res?.error || !res?.data) { toast.error(/duplicate/i.test(String(res?.error)) ? 'A CMYK vendor with this name already exists' : 'Could not add the vendor: ' + (res?.error || 'no answer from the database')); return; }
       setAddedVendors(a => [...a, res.data]);
       setField({ vendor_id: res.data.id });
-      toast.success(`${res.data.name} added. It is now in Finance → Vendors too.`);
+      toast.success(`${res.data.name} added to CMYK vendors.`);
       setShowVendor(false);
     } finally { setVendorBusy(false); }
   };
@@ -437,11 +432,7 @@ export default function CMYKExpensesPage() {
                 </div>
                 <NativeSelect value={form.vendor_id} onChange={e => setField({ vendor_id: e.target.value })}>
                   <option value="">{form.mode === 'later' ? 'Choose a vendor' : 'No vendor'}</option>
-                  {vendorGroups.map(([cat, list]) => (
-                    <optgroup key={cat} label={cat}>
-                      {list.map(v => /* bounded: the vendor list */ <option key={v.id} value={v.id}>{v.name}</option>)}
-                    </optgroup>
-                  ))}
+                  {pickableVendors.map(v => /* bounded: CMYK's vendor list */ <option key={v.id} value={v.id}>{v.name}</option>)}
                 </NativeSelect>
               </div>
               <div>
@@ -497,17 +488,8 @@ export default function CMYKExpensesPage() {
                 <div><label className={label}>Phone</label><Input type="tel" value={vendorForm.phone} onChange={e => setVendorForm({ ...vendorForm, phone: e.target.value })} /></div>
                 <div><label className={label}>GST number</label><Input value={vendorForm.gstin} onChange={e => setVendorForm({ ...vendorForm, gstin: e.target.value })} /></div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={label}>Category</label>
-                  <NativeSelect value={vendorForm.category} onChange={e => setVendorForm({ ...vendorForm, category: e.target.value })}>
-                    <option value="">None</option>
-                    {((vendorCats || []) as any[]).map(c => /* bounded: the vendor categories */ <option key={c.name} value={c.name}>{c.name}</option>)}
-                  </NativeSelect>
-                </div>
-                <div><label className={label}>Credit days</label><Input type="number" min={0} value={vendorForm.payment_terms} onChange={e => setVendorForm({ ...vendorForm, payment_terms: e.target.value })} /></div>
-              </div>
-              <p className="text-xs text-muted-foreground">The vendor is saved in the shared list, so it also appears in Finance → Vendors. Credit days set the due date of an expense paid later.</p>
+              <div><label className={label}>Credit days</label><Input type="number" min={0} value={vendorForm.payment_terms} onChange={e => setVendorForm({ ...vendorForm, payment_terms: e.target.value })} /></div>
+              <p className="text-xs text-muted-foreground">This is a CMYK-only vendor list, kept apart from Aayam&apos;s vendors. Credit days set the due date of an expense paid later.</p>
             </div>
             <div className="flex justify-end gap-2 border-t px-5 py-3">
               <Button type="button" variant="outline" onClick={() => setShowVendor(false)}>Cancel</Button>

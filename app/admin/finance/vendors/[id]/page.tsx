@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { ArrowLeft, Loader2, Phone, Mail, MapPin, Hash, Clock } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
-type Tab = 'statement' | 'bills' | 'payments' | 'cmyk';
+type Tab = 'statement' | 'bills' | 'payments';
 
 export default function VendorDetailPage() {
   const params = useParams();
@@ -17,8 +17,6 @@ export default function VendorDetailPage() {
   const [bills, setBills] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [tab, setTab] = useState<Tab>('statement');
-  // CMYK counter expenses naming this vendor (read-only; they are paid from CMYK's own accounts, so they are not in the payable above).
-  const [cmyk, setCmyk] = useState<{ rows: any[]; paid: Record<string, number>; failed: boolean }>({ rows: [], paid: {}, failed: false });
 
   const today = new Date().toISOString().split('T')[0];
   const fmt = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -36,21 +34,6 @@ export default function VendorDetailPage() {
       setVendor(v);
       setBills(bl || []);
       setPayments(pm || []);
-      try {
-        const { data: ce, error: ceErr } = await supabase.from('cmyk_expenses')
-          .select('id, expense_date, category, description, amount, is_credit, due_date').eq('vendor_id', vendorId).order('expense_date', { ascending: false });
-        if (ceErr) throw ceErr;
-        const paid: Record<string, number> = {};
-        const ids = (ce || []).map((r: any) => r.id);
-        if (ids.length > 0) {
-          const { data: cp, error: cpErr } = await supabase.from('cmyk_expense_payments').select('expense_id, amount').in('expense_id', ids);
-          if (cpErr) throw cpErr;
-          (cp || []).forEach((r: any) => { paid[r.expense_id] = (paid[r.expense_id] || 0) + Number(r.amount || 0); });
-        }
-        setCmyk({ rows: ce || [], paid, failed: false });
-      } catch {
-        setCmyk({ rows: [], paid: {}, failed: true });
-      }
     } finally {
       setLoading(false);
     }
@@ -142,7 +125,6 @@ export default function VendorDetailPage() {
         <TabBtn id="statement" label="Statement" />
         <TabBtn id="bills" label={`Bills (${bills.length})`} />
         <TabBtn id="payments" label={`Payments Made (${payments.length})`} />
-        {(cmyk.failed || cmyk.rows.length > 0) && <TabBtn id="cmyk" label={cmyk.failed ? 'CMYK expenses (—)' : `CMYK expenses (${cmyk.rows.length})`} />}
       </div>
 
       {tab === 'statement' && (
@@ -231,49 +213,6 @@ export default function VendorDetailPage() {
               ))}
             </tbody>
           </table>
-        </div>
-      )}
-      {tab === 'cmyk' && (
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">Expenses from the CMYK counter that name this vendor. They are paid from the counter&apos;s own accounts, so they are not part of the Outstanding Payable above.</p>
-          {cmyk.failed ? (
-            <p className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">Could not load the CMYK expenses for this vendor.</p>
-          ) : (
-            <div className="bg-card rounded-md border border-border overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-muted">
-                  <tr>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground">Date</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground">Expense</th>
-                    <th className="text-right px-4 py-3 text-xs font-semibold text-muted-foreground">Amount</th>
-                    <th className="text-right px-4 py-3 text-xs font-semibold text-muted-foreground">Paid</th>
-                    <th className="text-right px-4 py-3 text-xs font-semibold text-muted-foreground">Still due</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {cmyk.rows.map(r => /* bounded: one vendor's CMYK expenses */ {
-                    const amt = Number(r.amount || 0);
-                    const paid = Number(cmyk.paid[r.id] || 0);
-                    const left = Math.max(0, amt - paid);
-                    const overdue = r.is_credit && left > 0 && r.due_date && r.due_date < today;
-                    const status = !r.is_credit ? 'Paid now' : left <= 0 ? 'Paid' : overdue ? 'Overdue' : paid > 0 ? 'Partially paid' : 'Due';
-                    const cls = status === 'Overdue' ? 'bg-destructive/10 text-destructive border-destructive/30' : status === 'Due' || status === 'Partially paid' ? 'bg-warning/10 text-warning border-warning/30' : status === 'Paid' ? 'bg-success/10 text-success border-success/30' : 'bg-muted text-muted-foreground border-border';
-                    return (
-                      <tr key={r.id} className="hover:bg-muted">
-                        <td className="px-4 py-2.5 text-muted-foreground">{fmtDate(r.expense_date)}</td>
-                        <td className="px-4 py-2.5 text-foreground">{String(r.category || '').replace(/_/g, ' ').replace(/^./, (c: string) => c.toUpperCase())}{r.description ? <span className="block text-xs text-muted-foreground">{r.description}</span> : null}</td>
-                        <td className="px-4 py-2.5 text-right">{fmt(amt)}</td>
-                        <td className="px-4 py-2.5 text-right">{r.is_credit ? fmt(paid) : fmt(amt)}</td>
-                        <td className="px-4 py-2.5 text-right font-semibold">{r.is_credit ? fmt(left) : '—'}</td>
-                        <td className="px-4 py-2.5"><span className={`px-2 py-0.5 text-xs rounded-md border whitespace-nowrap ${cls}`}>{status}{r.is_credit && left > 0 && r.due_date ? `, due ${fmtDate(r.due_date)}` : ''}</span></td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
         </div>
       )}
     </div>

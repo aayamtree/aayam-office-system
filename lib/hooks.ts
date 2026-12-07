@@ -1961,6 +1961,24 @@ export function useCMYKExpensePayments() {
 }
 
 // =============================================
+// CMYK VENDORS HOOK — CMYK's own vendor list (cmyk_vendors). Kept apart from Aayam's Finance vendors on purpose.
+// =============================================
+export function useCMYKVendors() {
+  const { data, loading, error, refetch } = useSupabaseQuery<import('@/types/database').CMYKVendor>('cmyk_vendors', {
+    orderBy: { column: 'name', ascending: true },
+  });
+
+  const createVendor = async (v: { name: string; phone?: string | null; gstin?: string | null; payment_terms?: number; is_active?: boolean }) => {
+    if (!isSupabaseConfigured()) return { error: 'Database not configured' };
+    const { data, error } = await supabase.from('cmyk_vendors').insert([v]).select().single();
+    if (!error) refetch();
+    return { data, error: error?.message };
+  };
+
+  return { vendors: data || [], loading, error, refetch, createVendor };
+}
+
+// =============================================
 // CMYK ACCOUNT TRANSFERS HOOK — money moved between CMYK accounts (petty cash top-ups)
 // =============================================
 export function useCMYKTransfers() {

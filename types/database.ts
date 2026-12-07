@@ -944,6 +944,17 @@ export interface CMYKExpense {
 }
 
 /** Money paid out of a CMYK account against an expense (pay now = one row; pay later = rows over time). */
+export interface CMYKVendor {
+  id: string;
+  name: string;
+  phone?: string | null;
+  gstin?: string | null;
+  /** Credit days: sets the due date of an expense paid later. */
+  payment_terms: number;
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface CMYKExpensePayment {
   id: string;
   expense_id: string;
