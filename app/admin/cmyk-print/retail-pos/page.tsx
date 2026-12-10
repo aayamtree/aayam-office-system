@@ -106,6 +106,8 @@ export default function RetailPOSPage() {
   } = usePOSProducts();
 
   const [cart, setCart] = useState<CartItem[]>([]);
+  // Which line's "what was printed before" list is open (one at a time)
+  const [detailsFor, setDetailsFor] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -262,6 +264,36 @@ export default function RetailPOSPage() {
   };
 
   const removeFromCart = (id: string) => setCart(cart.filter(item => item.id !== id));
+
+  // Repeat jobs come back often, so past item details are offered as you type: one click
+  // instead of retyping. Built from the bills already loaded — no extra query, nothing to
+  // maintain by hand. Most-used first, then most recent.
+  const detailSuggestions = useMemo(() => {
+    const seen = new Map<string, { text: string; uses: number; last: number }>();
+    (sales || []).forEach((sale: any) => {
+      const when = new Date(sale?.created_at || 0).getTime() || 0;
+      (sale?.items || []).forEach((it: any) => {
+        const text = String(it?.details || '').trim();
+        if (!text) return;
+        const key = text.toLowerCase();
+        const row = seen.get(key);
+        if (!row) { seen.set(key, { text, uses: 1, last: when }); return; }
+        row.uses += 1;
+        if (when > row.last) { row.last = when; row.text = text; }
+      });
+    });
+    return Array.from(seen.values()).sort((a, b) => b.uses - a.uses || b.last - a.last).slice(0, 300);
+  }, [sales]);
+
+  // What to show under the box: matches while typing, the usual ones when it is empty.
+  // An exact match is dropped — nothing to pick once it is already typed in full.
+  const detailMatches = (text: string) => {
+    const q = (text || '').trim().toLowerCase();
+    const list = q
+      ? detailSuggestions.filter(s => { const t = s.text.toLowerCase(); return t.includes(q) && t !== q; })
+      : detailSuggestions;
+    return list.slice(0, 6);
+  };
 
   // Paper is attached PER ITEM (spec + stock). It is NOT billed separately — the item's
   // single rate covers everything. Aggregate per paper for the stock-deduction trigger
@@ -819,13 +851,34 @@ export default function RetailPOSPage() {
                       <button onClick={() => removeFromCart(item.id)} className="text-red-500 shrink-0"><Trash2 className="w-4 h-4" /></button>
                     </div>
 
-                    {/* Item details — what design / matter is being printed */}
+                    {/* Item details — what design / matter is being printed.
+                        Typing shows what was printed before; click one to fill the box. */}
                     <div className="flex items-center gap-2">
                       <FileText className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                      <input type="text" value={item.details || ''}
-                        placeholder="Item details — design / matter (e.g. Wedding card, Bill book, Shop flyer)"
-                        onChange={e => updateLine(item.id, 'details', e.target.value)}
-                        className="flex-1 min-w-0 px-2 py-1.5 text-xs border rounded focus:outline-none focus:ring-2 focus:ring-gray-400 bg-white" />
+                      <div className="relative flex-1 min-w-0">
+                        <input type="text" value={item.details || ''}
+                          placeholder="Item details — design / matter (e.g. Wedding card, Bill book, Shop flyer)"
+                          onChange={e => { updateLine(item.id, 'details', e.target.value); setDetailsFor(item.id); }}
+                          onFocus={() => setDetailsFor(item.id)}
+                          onBlur={() => setTimeout(() => setDetailsFor(cur => (cur === item.id ? null : cur)), 150)}
+                          onKeyDown={e => { if (e.key === 'Escape') setDetailsFor(null); }}
+                          autoComplete="off"
+                          className="w-full px-2 py-1.5 text-xs border rounded focus:outline-none focus:ring-2 focus:ring-gray-400 bg-white" />
+                        {detailsFor === item.id && detailMatches(item.details || '').length > 0 && (
+                          <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-52 overflow-y-auto rounded-md border bg-white">
+                            {/* bounded: 6 suggestions */}
+                            {detailMatches(item.details || '').map(s => (
+                              <button key={s.text} type="button"
+                                onMouseDown={e => e.preventDefault()}
+                                onClick={() => { updateLine(item.id, 'details', s.text); setDetailsFor(null); }}
+                                className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs hover:bg-gray-100">
+                                <span className="truncate">{s.text}</span>
+                                {s.uses > 1 && <span className="shrink-0 text-xs text-gray-400">{s.uses}×</span>}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {/* Sides (print lines only) + Qty × Rate; 2 Side doubles the print count */}

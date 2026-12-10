@@ -391,16 +391,18 @@ export default function CMYKExpensesPage() {
               <div key={x.id} className="flex items-center gap-3 px-4 py-3 hover:bg-muted">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium">{catName(x.category)}</span>
+                    {/* The vendor leads the row — it is who the money went to. The category is the
+                        quieter label beside it. With no vendor named, the category leads instead. */}
+                    <span className="text-sm font-medium">{vn || catName(x.category)}</span>
+                    {vn && <span className="text-xs text-muted-foreground">{catName(x.category)}</span>}
                     <span className="text-xs text-muted-foreground">{niceDate(x.expense_date)}</span>
-                    {vn && <span className="text-xs text-muted-foreground">· {vn}</span>}
                     {statusBadge(x)}
                   </div>
                   {x.description && <p className="truncate text-xs text-muted-foreground">{x.description}</p>}
                   {x.is_credit && st !== 'paid' && paid > 0 && <p className="text-xs text-muted-foreground">Paid {formatInr(paid)}, {formatInr(left)} still due</p>}
                 </div>
                 <Money value={x.amount} className="text-sm font-medium" />
-                <RowActions label={catName(x.category)} main={x.is_credit && left > 0 ? { label: 'Pay', onClick: () => openPay(x) } : undefined} items={items} />
+                <RowActions label={vn || catName(x.category)} main={x.is_credit && left > 0 ? { label: 'Pay', onClick: () => openPay(x) } : undefined} items={items} />
               </div>
             );
           })}
